@@ -1,0 +1,437 @@
+# Control IR Multimarca - v0.4.0-alpha.1
+# Selección persistente de perfil SIN recompilar dentro de los perfiles incluidos.
+# Midea validado (Mirage Magnum 22: encender, consigna y apagar).
+# V0.4: Midea RX opcional, ventilador, DRY/FAN_ONLY y oscilación vertical en pruebas.
+# Otros perfiles EXPERIMENTALES, no verificados en hardware.
+# NO usar en paralelo con otro firmware: reemplaza el YAML del MISMO dispositivo ESPHome.
+substitutions:
+  device_name: control-ir-multimarca-lab
+  friendly_name: Control IR Multimarca LAB
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  comment: "Control multimarca V0.4: sincronizacion Midea opcional y funciones avanzadas"
+  project:
+    name: abel-smart-home.control_ir_multimarca
+    version: "0.4.0-alpha.1"
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
+
+logger:
+  level: INFO
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    encryption:
+  - platform: web_server
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Control-IR-LAB-Rescate"
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+web_server:
+  port: 80
+  version: 2
+  auth:
+    username: !secret web_username
+    password: !secret web_password
+
+# GPIO confirmados funcionalmente para la unidad de prueba (V0.1/0.2).
+switch:
+  - platform: gpio
+    id: ir_power
+    pin: GPIO21
+    internal: true
+    restore_mode: ALWAYS_ON
+
+  # Sincronización por RX opt-in: apagada por defecto incluso tras reinicios.
+  # No transmite nada cuando se activa.
+  - platform: template
+    id: ir_midea_rx_sync
+    name: "Sincronizar mando Midea"
+    icon: mdi:remote
+    entity_category: config
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+
+remote_transmitter:
+  id: ir_tx
+  pin: GPIO4
+  carrier_duty_percent: 50%
+  rmt_symbols: 256
+
+# Recepción diagnóstica y sincronización Midea opcional en V0.4.
+remote_receiver:
+  id: ir_rx
+  pin:
+    number: GPIO14
+    inverted: true
+  dump: [midea, coolix]
+  tolerance: 55%
+  rmt_symbols: 256
+
+# Selección guardada en NVS/flash por ESPHome. No transmitir al seleccionar/restaurar.
+select:
+  - platform: template
+    id: ir_profile
+    name: "Perfil IR multimarca"
+    # Cambio de object_id: evita interpretar indices guardados de la alfa.1 con la lista nueva.
+    entity_category: config
+    icon: mdi:air-conditioner
+    optimistic: true
+    restore_value: true
+    initial_option: "Midea"
+    options:
+      - "Midea"
+      - "Coolix (experimental)"
+      - "Gree generico (experimental)"
+      - "LG generico (experimental)"
+      - "Daikin generico (experimental)"
+      - "Mitsubishi generico (experimental)"
+      - "AUX - aux (experimental)"
+      - "Carrier - MCA (experimental)"
+      - "Hisense - AUD (experimental)"
+      - "Samsung - AQV (experimental)"
+      - "Mabe (sin protocolo confirmado)"
+      - "Duventus (sin protocolo confirmado)"
+      - "General Electric (sin protocolo confirmado)"
+      - "York (sin protocolo confirmado)"
+    on_value:
+      # No hay comandos IR aquí: cambiar de perfil no debe encender equipos.
+      - climate.template.publish:
+          id: ir_frontend
+          mode: "OFF"
+          target_temperature: 24.0
+          fan_mode: AUTO
+          swing_mode: "OFF"
+      - logger.log:
+          format: "Perfil seleccionado: %s (no se envio ninguna orden IR)"
+          args: ['x.c_str()']
+
+# Todos los motores se compilan una sola vez; sólo el seleccionado recibe órdenes.
+# Son internos para que HA muestre una única entidad de climatización.
+# Solo Midea tiene receiver_id; los demás motores son exclusivamente TX.
+climate:
+  - platform: midea_ir
+    id: ir_midea
+    internal: true
+    transmitter_id: ir_tx
+    # ESPHome decodifica señales Midea/Coolix y publica estado en su motor interno.
+    # El callback COPIA estado al climate visible sin emitir nueva señal.
+    receiver_id: ir_rx
+    on_state:
+      - lambda: |-
+          // La restauración de estado de climate_ir durante el arranque NO debe
+          // activar una entidad pública con estado antiguo.
+          if (millis() < 10000UL) return;
+          if (!id(ir_midea_rx_sync).state) return;
+          if (id(ir_profile).current_option() != "Midea") return;
+          if (x.mode != climate::CLIMATE_MODE_OFF &&
+              x.mode != climate::CLIMATE_MODE_COOL &&
+              x.mode != climate::CLIMATE_MODE_DRY &&
+              x.mode != climate::CLIMATE_MODE_FAN_ONLY) {
+            ESP_LOGW("ir_rx_sync", "Estado RX Midea con modo no admitido: %d", (int) x.mode);
+            return;
+          }
+          id(ir_frontend).mode = x.mode;
+          if (std::isfinite(x.target_temperature)) {
+            id(ir_frontend).target_temperature =
+                std::max(17.0f, std::min(30.0f, x.target_temperature));
+          }
+          if (x.fan_mode.has_value()) id(ir_frontend).fan_mode = x.fan_mode;
+          id(ir_frontend).swing_mode = x.swing_mode;
+          // Esta publicación actualiza Home Assistant sin ejecutar acciones infrarrojas.
+          id(ir_frontend).publish_state();
+          ESP_LOGI("ir_rx_sync", "Estado Midea copiado al panel sin TX");
+    use_fahrenheit: false
+    supports_cool: true
+    supports_heat: false
+    supports_heat_cool: false
+
+  - platform: coolix
+    id: ir_coolix
+    internal: true
+    transmitter_id: ir_tx
+    supports_cool: true
+    supports_heat: false
+    supports_heat_cool: false
+
+  - platform: gree
+    id: ir_gree
+    model: generic
+    internal: true
+    transmitter_id: ir_tx
+    supports_cool: true
+    supports_heat: false
+    supports_heat_cool: false
+
+  - platform: climate_ir_lg
+    id: ir_lg
+    internal: true
+    transmitter_id: ir_tx
+    supports_cool: true
+    supports_heat: false
+    supports_heat_cool: false
+
+  - platform: daikin
+    id: ir_daikin
+    internal: true
+    transmitter_id: ir_tx
+    supports_cool: true
+    supports_heat: false
+    supports_heat_cool: false
+
+  - platform: mitsubishi
+    id: ir_mitsubishi
+    internal: true
+    transmitter_id: ir_tx
+    supports_cool: true
+    supports_heat: false
+    supports_heat_cool: false
+
+  # Protocolos con soporte de Arduino-HeatpumpIR en ESPHome 2026.10.1.
+  # Ninguna de estas variantes ha sido validada en los equipos del usuario.
+  # Cada motor es interno y comparte el emisor; solo se utiliza el perfil seleccionado.
+  - platform: heatpumpir
+    id: ir_aux
+    internal: true
+    transmitter_id: ir_tx
+    protocol: aux
+    horizontal_default: middle
+    vertical_default: auto
+    min_temperature: 17
+    max_temperature: 30
+    supports_cool: true
+    supports_heat: false
+    supports_heat_cool: false
+
+  - platform: heatpumpir
+    id: ir_carrier_mca
+    internal: true
+    transmitter_id: ir_tx
+    protocol: carrier_mca
+    horizontal_default: middle
+    vertical_default: auto
+    min_temperature: 17
+    max_temperature: 30
+    supports_cool: true
+    supports_heat: false
+    supports_heat_cool: false
+
+  - platform: heatpumpir
+    id: ir_hisense_aud
+    internal: true
+    transmitter_id: ir_tx
+    protocol: hisense_aud
+    horizontal_default: middle
+    vertical_default: auto
+    min_temperature: 17
+    max_temperature: 30
+    supports_cool: true
+    supports_heat: false
+    supports_heat_cool: false
+
+  - platform: heatpumpir
+    id: ir_samsung_aqv
+    internal: true
+    transmitter_id: ir_tx
+    protocol: samsung_aqv
+    horizontal_default: middle
+    vertical_default: auto
+    min_temperature: 17
+    max_temperature: 30
+    supports_cool: true
+    supports_heat: false
+    supports_heat_cool: false
+
+  # UNICA entidad climate visible. No restablecer estado ON en el arranque.
+  - platform: template
+    id: ir_frontend
+    name: "Aire acondicionado IR Multimarca"
+    optimistic: false
+    # Publicamos el estado solo si existe un protocolo que acepte la orden.
+    restore_mode: NO_RESTORE
+    initial_state:
+      mode: "OFF"
+      target_temperature: 24.0
+    # Estos modos avanzados se enrutan UNICAMENTE en el perfil Midea.
+    # Calor pendiente de validación de hardware y control original.
+    supported_modes:
+      - "OFF"
+      - COOL
+      - DRY
+      - FAN_ONLY
+    supported_fan_modes:
+      - AUTO
+      - LOW
+      - MEDIUM
+      - HIGH
+    supported_swing_modes:
+      - "OFF"
+      - VERTICAL
+    visual:
+      min_temperature: 17
+      max_temperature: 30
+      temperature_step: 1
+    on_control:
+      - lambda: |-
+          // Callback ejecutado ante una orden del usuario, NO al arrancar ni elegir perfil.
+          const std::string profile = id(ir_profile).current_option();
+          esphome::climate::Climate *backend = nullptr;
+          if (profile == "Midea") {
+            backend = id(ir_midea);
+          } else if (profile == "Coolix (experimental)") {
+            backend = id(ir_coolix);
+          } else if (profile == "Gree generico (experimental)") {
+            backend = id(ir_gree);
+          } else if (profile == "LG generico (experimental)") {
+            backend = id(ir_lg);
+          } else if (profile == "Daikin generico (experimental)") {
+            backend = id(ir_daikin);
+          } else if (profile == "Mitsubishi generico (experimental)") {
+            backend = id(ir_mitsubishi);
+          } else if (profile == "AUX - aux (experimental)") {
+            backend = id(ir_aux);
+          } else if (profile == "Carrier - MCA (experimental)") {
+            backend = id(ir_carrier_mca);
+          } else if (profile == "Hisense - AUD (experimental)") {
+            backend = id(ir_hisense_aud);
+          } else if (profile == "Samsung - AQV (experimental)") {
+            backend = id(ir_samsung_aqv);
+          }
+          if (backend == nullptr) {
+            ESP_LOGW("ir_router", "Perfil sin protocolo confirmado: %s (NO transmite IR)", profile.c_str());
+            return;
+          }
+
+          const bool is_midea = (profile == "Midea");
+          const auto mode = x.get_mode().value_or(id(ir_frontend).mode);
+          if (mode != climate::CLIMATE_MODE_OFF &&
+              mode != climate::CLIMATE_MODE_COOL &&
+              mode != climate::CLIMATE_MODE_DRY &&
+              mode != climate::CLIMATE_MODE_FAN_ONLY) {
+            ESP_LOGW("ir_router", "Modo no admitido; sin TX");
+            return;
+          }
+          // Otras marcas conservan exclusivamente COOL/OFF hasta validar mandos.
+          if (!is_midea && (mode != climate::CLIMATE_MODE_OFF && mode != climate::CLIMATE_MODE_COOL)) {
+            ESP_LOGW("ir_router", "Modo avanzado solo Midea en V0.4; sin TX");
+            return;
+          }
+          if (!is_midea && (x.get_fan_mode().has_value() || x.get_swing_mode().has_value())) {
+            ESP_LOGW("ir_router", "Ventilador/aletas solo Midea en V0.4; sin TX");
+            return;
+          }
+          auto traits = backend->get_traits();
+          if (!traits.supports_mode(mode)) {
+            ESP_LOGW("ir_router", "Motor no soporta modo seleccionado; sin TX");
+            return;
+          }
+          if (x.get_fan_mode().has_value() && !traits.supports_fan_mode(*x.get_fan_mode())) {
+            ESP_LOGW("ir_router", "Motor no soporta velocidad seleccionada; sin TX");
+            return;
+          }
+          if (x.get_swing_mode().has_value() && !traits.supports_swing_mode(*x.get_swing_mode())) {
+            ESP_LOGW("ir_router", "Motor no soporta oscilacion; sin TX");
+            return;
+          }
+          float target = x.get_target_temperature().value_or(id(ir_frontend).target_temperature);
+          if (!std::isfinite(target)) target = 24.0f;
+          target = std::max(17.0f, std::min(30.0f, target));
+          // Solo preparar temperatura/ventilador estando OFF; ninguna transmisión.
+          if (mode == climate::CLIMATE_MODE_OFF && !x.get_mode().has_value()) {
+            if (x.get_swing_mode().has_value()) {
+              ESP_LOGW("ir_router", "Oscilacion solo con equipo encendido; sin TX");
+              return;
+            }
+            id(ir_frontend).target_temperature = target;
+            if (x.get_fan_mode().has_value()) id(ir_frontend).fan_mode = *x.get_fan_mode();
+            id(ir_frontend).publish_state();
+            ESP_LOGI("ir_router", "Ajuste preparado con control apagado; sin TX");
+            return;
+          }
+          // Midea usa comandos especiales de oscilación: al alternar aletas
+          // puede NO transmitir encendido/temperatura en esa misma trama.
+          // Por eso, si llegan cambios simultáneos, separarlos en dos órdenes.
+          const bool wants_swing = is_midea && x.get_swing_mode().has_value();
+          const bool wants_normal = !wants_swing || x.get_mode().has_value() ||
+                                    x.get_target_temperature().has_value() || x.get_fan_mode().has_value();
+          ESP_LOGI("ir_router", "Orden IR: perfil=%s modo=%d consigna=%.1f", profile.c_str(), (int) mode, target);
+          if (wants_normal) {
+            auto command = backend->make_call();
+            command.set_mode(mode);
+            if (mode != climate::CLIMATE_MODE_OFF) command.set_target_temperature(target);
+            // La velocidad escogida en OFF queda preparada para el siguiente ON.
+            if (is_midea && mode != climate::CLIMATE_MODE_OFF) {
+              command.set_fan_mode(x.get_fan_mode().value_or(
+                  id(ir_frontend).fan_mode.value_or(climate::CLIMATE_FAN_AUTO)));
+            }
+            command.perform();
+          }
+          if (wants_swing && mode != climate::CLIMATE_MODE_OFF) {
+            auto swing_command = backend->make_call();
+            swing_command.set_swing_mode(*x.get_swing_mode());
+            swing_command.perform();
+          }
+          // Es estado solicitado/estimado; nunca confirmar encendido real.
+          id(ir_frontend).mode = mode;
+          id(ir_frontend).target_temperature = target;
+          if (mode == climate::CLIMATE_MODE_OFF) id(ir_frontend).swing_mode = climate::CLIMATE_SWING_OFF;
+          if (is_midea && x.get_fan_mode().has_value()) id(ir_frontend).fan_mode = *x.get_fan_mode();
+          if (is_midea && x.get_swing_mode().has_value() && mode != climate::CLIMATE_MODE_OFF)
+            id(ir_frontend).swing_mode = *x.get_swing_mode();
+          id(ir_frontend).publish_state();
+
+button:
+  - platform: template
+    name: "Probar perfil: frío 24 °C"
+    entity_category: diagnostic
+    icon: mdi:air-conditioner
+    on_press:
+      # Acción deliberada: envía COOL 24 °C con el perfil elegido.
+      - climate.control:
+          id: ir_frontend
+          mode: COOL
+          target_temperature: 24.0
+
+  - platform: restart
+    name: "Reiniciar controlador IR"
+    entity_category: diagnostic
+
+binary_sensor:
+  - platform: status
+    name: "Dispositivo en línea"
+    entity_category: diagnostic
+
+sensor:
+  - platform: wifi_signal
+    name: "Señal Wi-Fi"
+    update_interval: 60s
+    entity_category: diagnostic
+  - platform: uptime
+    name: "Tiempo encendido"
+    update_interval: 60s
+    entity_category: diagnostic
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "Dirección IP"
+      entity_category: diagnostic
+  - platform: version
+    name: "Versión ESPHome"
+    entity_category: diagnostic
