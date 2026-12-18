@@ -9,7 +9,7 @@ on:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
       - name: Obtener codigo
         uses: actions/checkout@v5
@@ -37,5 +37,9 @@ jobs:
         run: esphome config firmware/ir_multimarca_v03.yaml
       - name: Compilar V0.3 multimarca
         run: esphome compile firmware/ir_multimarca_v03.yaml
+      - name: Validar V0.4 sincronizacion
+        run: esphome config firmware/ir_multimarca_v04.yaml
+      - name: Compilar V0.4 sincronizacion
+        run: esphome compile firmware/ir_multimarca_v04.yaml
 
 # Binarios solo para CI, credenciales ficticias; no subir .bin a Releases.
