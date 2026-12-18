@@ -1,67 +1,49 @@
 # ESP32 Multibrand IR Controller + Home Assistant
 
-Controlador de aire acondicionado por infrarrojos con ESPHome, destinado a un ESP32-WROOM-32E con transmisor/receptor IR. **Fuente de la verdad:** https://github.com/abel-smart-home/esp32-multibrand-ir-controller
+**Repositorio oficial:** https://github.com/abel-smart-home/esp32-multibrand-ir-controller
 
-## Estado de versiones
+ESP32 con emisor GPIO4, receptor GPIO14 invertido y alimentación IR GPIO21, integrado mediante ESPHome a Home Assistant. Se configura un perfil infrarrojo persistente desde un `select`, sin recompilar al cambiar entre motores instalados.
 
-- **v0.1.0-alpha.1:** validación del hardware IR, Wi-Fi, API/OTA y diagnósticos.
-- **v0.2.0-alpha.1:** entidad `climate` Midea. Probados sobre **Mirage Inverter Magnum 22** encendido, cambio de temperatura y apagado. Documento de hardware: [`docs/MIRAGE_MAGNUM22.md`](docs/MIRAGE_MAGNUM22.md).
-- **v0.3.0-alpha.1 (CANDIDATO, NO PUBLICADO):** router multimarca con selector persistente desde Home Assistant y motor IR seleccionado en tiempo de ejecución. **Faltan validación CI/compilación y pruebas físicas.**
+## Estado del proyecto
 
-## V0.3 experimental: sin recompilar para cambiar de perfil
+| Versión | Descripción | Estado |
+| --- | --- | --- |
+| `v0.1.0-alpha.1` | Hardware, RX/TX, Wi-Fi, OTA y diagnósticos | Pre-release histórico |
+| `v0.2.0-alpha.1` | Mirage Magnum 22 controlado mediante `midea_ir` | Pre-release histórico; ON/temperatura/OFF probados |
+| `v0.3.0-alpha.1` | Selector persistente multimarca | Pre-release publicado; persistencia probada |
+| `v0.3.0-alpha.2` | 14 perfiles: AUX, Carrier, Hisense, Samsung y marcas sin protocolo | Pre-release publicado, CI aprobada |
+| `v0.4.0-alpha.1` | Sincronización opcional del mando Midea; ventilador/modos/aletado | **Candidato**, pendiente de compilar en GitHub y probar hardware |
 
-Archivo nuevo: [`firmware/ir_multimarca_v03.yaml`](firmware/ir_multimarca_v03.yaml).
+## Instalar V0.4 (solo después de pasar CI)
 
-**Una entidad `climate` visible** (`Aire acondicionado IR Multimarca`) y un `select` (`Perfil infrarrojo`) visible en Home Assistant. En V0.3 se compilan varios motores ESPHome como entidades internas: `midea_ir`, `coolix`, `gree` (`generic`), `climate_ir_lg`, `daikin` y `mitsubishi`.
+1. Guarda una copia de la configuración anterior del ESP32 y conserva `firmware/ir_multimarca_v03.yaml` como alternativa OTA.
+2. En ESPHome Device Builder abre **el mismo dispositivo** `control-ir-multimarca-lab`.
+3. Copia `firmware/ir_multimarca_v04.yaml`; conserva tus `!secret` privados.
+4. Ejecuta **Validate** y luego **Install → Wirelessly**; verifica reconexión.
+5. Perfil **Midea**: prueba COOL/OFF 24 °C, después DRY, FAN_ONLY, velocidades y oscilación. No supongas que estas funciones están verificadas hasta probarlas en el Mirage.
+6. En el panel, activa **Sincronizar mando Midea**; espera 10 s tras el arranque y pulsa el control físico apuntando al receptor del ESP32. Verifica cambios del `climate` visible sin reenvío IR.
+7. Ejecuta las pruebas documentadas en [`docs/PRUEBAS_V04.md`](docs/PRUEBAS_V04.md). Si falla sincronización, apaga el switch correspondiente; para regresar al firmware previo usa V0.3 por OTA.
 
-El selector presenta 7 perfiles/opciones: Mirage Magnum 22/Midea (probado en V0.2), Midea genérico, Coolix, Gree genérico, LG genérico, Daikin genérico y Mitsubishi genérico. **Los demás son EXPERIMENTALES y no garantizan compatibilidad con cualquier aire de esa marca.**
+## Arquitectura
 
-- Cambiar de perfil **no exige recompilar** entre los protocolos incluidos, y su elección se guarda en flash.
-- Cambiar de perfil **no manda IR**. Para cambiar de un aire a otro, **apaga antes el aire anterior**.
-- El `climate` comienza en OFF tras un reinicio, sin reenviar órdenes; el estado mostrado es solicitado/inferido, no confirmado.
-- En esta alfa sólo se habilitan **COOL/OFF** y consigna 17–30 °C. Ventilador, calor, aletas y recepción/sincronización de mando quedan pendientes.
-- No se ha integrado IRremoteESP8266: esta alpha usa únicamente protocolos **nativos de ESPHome**. El futuro motor C++ se evaluará después de comprobar la experiencia y el tamaño del firmware.
+- Una entidad `climate.template` visible: **Aire acondicionado IR Multimarca**, estado solicitado/inferido.
+- Un selector persistente: **Perfil IR multimarca**. El catálogo y su orden se conservan íntegramente de V0.3.0-alpha.2.
+- Motores internos: Midea, Coolix, Gree, LG, Daikin, Mitsubishi, HeatpumpIR AUX / Carrier MCA / Hisense AUD / Samsung AQV. Los perfiles Mabe, Duventus, General Electric y York **no transmiten IR** por carecer de protocolo confirmado.
+- Apaga el equipo anterior antes de cambiar de perfil. La selección no transmite. Arranca en OFF sin comandos IR automáticos. Los otros motores continúan experimentales.
+- Midea: COOL/OFF; V0.4 añade DRY, FAN_ONLY, ventilador y oscilación vertical como funcionalidades experimentales hasta pruebas físicas. HEAT deshabilitado.
+- RX opcional: `midea_ir` escucha el control remoto; al recibir un estado compatible el panel se actualiza por `publish_state()` sin retransmitir IR. Apagado por defecto.
 
+Documentación de V0.4: [`docs/ARQUITECTURA_V04.md`](docs/ARQUITECTURA_V04.md), [`docs/PRUEBAS_V04.md`](docs/PRUEBAS_V04.md), [`docs/RELEASE_NOTES_v0.4.0-alpha.1.md`](docs/RELEASE_NOTES_v0.4.0-alpha.1.md).
 
-## Actualización V0.3.0-alpha.2 — más marcas y perfiles
+## Documentación de versiones anteriores
 
-La versión previa (`v0.3.0-alpha.1`) ya se publicó como pre-release. Esta revisión candidata elimina el perfil duplicado **Mirage Magnum 22 - Midea**: ahora se utiliza únicamente **Midea**, que se probó con el Mirage Magnum 22. El selector se llama **Perfil IR multimarca**; al migrar, inicia en Midea para evitar que los índices guardados de la versión anterior apunten por error a otro protocolo, y luego vuelve a persistir el perfil seleccionado.
+- [Instalación inicial y recuperación](docs/INSTALACION.md)
+- [Configuración de hardware](docs/HARDWARE.md) y [Mirage Magnum 22](docs/MIRAGE_MAGNUM22.md)
+- [Instalación V0.3 alpha.2](docs/INSTALACION_V03_ALPHA2.md), [marcas y protocolos](docs/MARCAS_Y_PROTOCOLOS.md), [arquitectura V0.3](docs/ARQUITECTURA_V03.md) y [pruebas V0.3](docs/PRUEBAS_V03.md)
+- [Pruebas V0.2](docs/PRUEBAS_V02.md) y [historial de cambios](CHANGELOG.md)
 
-Se incorporan perfiles experimentales **AUX / aux, Carrier / carrier_mca, Hisense / hisense_aud y Samsung / samsung_aqv** con el componente HeatpumpIR de ESPHome. También se muestran **Mabe, Duventus, General Electric y York** como **sin protocolo confirmado**: seleccionarlas no transmite ninguna señal infrarroja. Ninguna marca garantiza compatibilidad por sí sola con todos sus modelos.
+## Seguridad y privacidad
 
-La única entidad `climate` sigue siendo `Aire acondicionado IR Multimarca`, con estado solicitado y no confirmado por el minisplit. Ver [`docs/MARCAS_Y_PROTOCOLOS.md`](docs/MARCAS_Y_PROTOCOLOS.md) y [`docs/INSTALACION_V03_ALPHA2.md`](docs/INSTALACION_V03_ALPHA2.md). Validación y compilación en GitHub Actions **pendientes antes de instalar**.
+Los secretos están en `secrets.yaml` local (ignorado por Git); **no incluir `.bin` con claves privadas en GitHub**. API y OTA nativa cifradas, portal web solo dentro de red local de confianza. Un comando IR emitido no confirma por sí mismo que el equipo físico haya obedecido.
 
-## Instalación V0.3 (después de pasar CI)
-
-1. Conserva una copia del YAML actual V0.2. No borres [`firmware/ir_mirage_magnum22_v02.yaml`](firmware/ir_mirage_magnum22_v02.yaml).
-2. En ESPHome Device Builder abre tu dispositivo existente **Control IR Multimarca LAB** (el mismo nombre/host `control-ir-multimarca-lab`).
-3. Sustituye el YAML de V0.2 por el de V0.3. **No cambies** tus secretos privados; se siguen usando `wifi_ssid`, `wifi_password`, `api_encryption_key`, `fallback_ap_password`, `web_username`, `web_password`.
-4. Ejecuta `Validate` y luego `Install → Wirelessly`. Si falla, consulta el log completo: el YAML de V0.2 continúa disponible para recuperación OTA.
-5. Abre Home Assistant y confirma que aparezcan `Aire acondicionado IR Multimarca` y `Perfil infrarrojo`. Puede permanecer la entidad histórica Mirage de V0.2 como huérfana; revisa la integración antes de eliminarla.
-6. Mantén el perfil `Mirage Magnum 22 - Midea` y prueba COOL 24, bajar/subir temperatura y OFF con el aire real.
-7. Cambia a otro perfil **sólo sin dirigir el IR a equipos en uso** y confirma que el selector no transmita al cambiar ni al reiniciar.
-8. Apaga/enciende el ESP32 y confirma que la selección persista, sin órdenes IR automáticas.
-9. Anota resultados en [`docs/PRUEBAS_V03.md`](docs/PRUEBAS_V03.md).
-
-**No publiques** `secrets.yaml` ni archivos `.bin` compilados con claves privadas. La vía web OTA usa HTTP local y no debe exponerse a Internet.
-
-## Hardware y compatibilidad
-
-GPIO4: transmisor; GPIO14 invertido: receptor; GPIO21: alimentación del circuito IR. Confirmados funcionalmente para el prototipo del proyecto, aunque otras revisiones de la tarjeta pueden variar. USB-C puede ser sólo alimentación.
-
-V0.3 **no es todavía un producto universal**. La selección cambia únicamente el protocolo, no aprende códigos desconocidos. Requiere línea de visión con el A/C y no dispone de retorno de estado confirmado.
-
-## Documentación
-
-- [`docs/ARQUITECTURA_V03.md`](docs/ARQUITECTURA_V03.md): arquitectura del router y sus límites.
-- [`docs/PRUEBAS_V03.md`](docs/PRUEBAS_V03.md): checklist V0.3.
-- [`docs/RELEASE_NOTES_v0.3.0-alpha.1.md`](docs/RELEASE_NOTES_v0.3.0-alpha.1.md): notas de pre-release candidatas.
-- [`docs/PRUEBAS_V02.md`](docs/PRUEBAS_V02.md): pruebas Mirage V0.2.
-- [`docs/INSTALACION.md`](docs/INSTALACION.md): primer flasheo y recuperación.
-- [`CHANGELOG.md`](CHANGELOG.md): versiones.
-
-## Licencia
-
-Código propio: MIT (`LICENSE`). Se utilizan componentes incluidos en ESPHome, conforme a sus respectivas licencias. No se distribuye IRremoteESP8266 ni código derivado de esa biblioteca en la V0.3.
-
-Referencias: [ESPHome Template Climate](https://esphome.io/components/climate/template/), [ESPHome Template Select](https://esphome.io/components/select/template/), [ESPHome IR Climate](https://esphome.io/components/climate/climate_ir/).
+Licencia del código original: MIT (véase `LICENSE`). Los componentes y bibliotecas de ESPHome conservan sus propias licencias.
