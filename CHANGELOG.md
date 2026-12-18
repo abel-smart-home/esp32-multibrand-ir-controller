@@ -1,6 +1,16 @@
 # Historial de cambios
 
-## [0.3.0-alpha.2] — Candidato pendiente de validación CI
+## [0.4.0-alpha.1] — Candidato experimental
+
+- Firmware nuevo `ir_multimarca_v04.yaml` sin alterar versiones previas.
+- Recepción Midea con sincronización opt-in hacia `climate.template` sin retransmisión.
+- Midea: control de ventilador, DRY, FAN_ONLY y oscilación vertical (pendientes de prueba física).
+- Mantiene 14 opciones e índice persistente de la V0.3.0-alpha.2.
+- HEAT y perfiles desconocidos permanecen sin habilitar.
+- Pruebas y CI se amplían para compilar V0.4 junto con V0.1–V0.3.
+
+
+## [0.3.0-alpha.2] — Pre-release publicado (GitHub Actions aprobada)
 
 ### Cambios
 - Se elimina el duplicado de Mirage Magnum 22 en el selector: solo Midea, verificado con ese minisplit.
@@ -11,10 +21,10 @@
 - Pruebas estáticas actualizadas, documentación de marcas y protocolo.
 
 ### Pendiente
-- Validación y compilación completas en GitHub Actions y pruebas físicas de las nuevas variantes.
+- Pruebas físicas de las nuevas variantes (CI aprobada).
 
 
-## [0.3.0-alpha.1] — Candidato (no publicado)
+## [0.3.0-alpha.1] — Pre-release publicado
 
 ### Añadido
 - `firmware/ir_multimarca_v03.yaml`: `climate.template` visible + `select.template` persistente.
